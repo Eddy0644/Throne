@@ -32,7 +32,7 @@ public:
     };
 
     struct LatencyTestPanelState {
-        enum class Kind { Url, Ip, Service };
+        enum class Kind { Url, Ip, Service, Tcp };
         bool visible = false;
         Kind kind = Kind::Url;
         int totalProfiles = 0;

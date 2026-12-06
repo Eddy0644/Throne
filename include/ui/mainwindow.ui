@@ -750,6 +750,7 @@ QToolButton::menu-indicator {
      <property name="title">
       <string>Test</string>
      </property>
+     <addaction name="actionTcp_Ping_Selected"/>
      <addaction name="actionUrl_Test_Selected"/>
      <addaction name="actionSpeedtest_Selected"/>
      <addaction name="actionService_Check_Selected"/>
@@ -839,9 +840,14 @@ QToolButton::menu-indicator {
     <property name="title">
      <string>Tools</string>
     </property>
+    <addaction name="menu_stop_testing"/>
+    <addaction name="actionTcp_Ping_Selected"/>
+    <addaction name="actionUrl_Test_Selected"/>
+    <addaction name="actionSpeedtest_Selected"/>
+    <addaction name="actionSpeedtest_Current"/>
+    <addaction name="separator"/>
     <addaction name="actionAuto_Selector"/>
     <addaction name="menu_open_dashboard"/>
-    <addaction name="actionSpeedtest_Current"/>
     <addaction name="separator"/>
     <addaction name="menu_otp_manager"/>
     <addaction name="separator"/>
@@ -855,6 +861,7 @@ QToolButton::menu-indicator {
      <property name="title">
       <string>Test</string>
      </property>
+     <addaction name="actionTcp_Ping_Group"/>
      <addaction name="actionUrl_Test_Group"/>
      <addaction name="actionSpeedtest_Group"/>
      <addaction name="actionService_Check_Group"/>
@@ -1154,6 +1161,19 @@ QToolButton::menu-indicator {
    </property>
    <property name="shortcut">
     <string notr="true">Ctrl+.</string>
+   </property>
+  </action>
+  <action name="actionTcp_Ping_Selected">
+   <property name="text">
+    <string>TCP Ping</string>
+   </property>
+   <property name="toolTip">
+    <string>TCP Ping selected profiles</string>
+   </property>
+  </action>
+  <action name="actionTcp_Ping_Group">
+   <property name="text">
+    <string>TCP Ping</string>
    </property>
   </action>
   <action name="actionUrl_Test_Selected">

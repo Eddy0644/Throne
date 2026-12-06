@@ -8375,6 +8375,34 @@ Close without saving?</source>
         <translation>停止测试</translation>
     </message>
     <message>
+        <source>TCP Ping</source>
+        <translation>TCP Ping</translation>
+    </message>
+    <message>
+        <source>TCP Ping selected profiles</source>
+        <translation>对选中的节点进行 TCP Ping</translation>
+    </message>
+    <message>
+        <source>Running TCP Ping</source>
+        <translation>正在进行 TCP Ping</translation>
+    </message>
+    <message>
+        <source>TCP Ping finished!</source>
+        <translation>TCP Ping 完成！</translation>
+    </message>
+    <message>
+        <source>TCP Ping failed: %1</source>
+        <translation>TCP Ping 失败：%1</translation>
+    </message>
+    <message>
+        <source>[%1] TCP Ping error: %2</source>
+        <translation>[%1] TCP Ping 错误：%2</translation>
+    </message>
+    <message>
+        <source>This profile has no single server TCP port to test.</source>
+        <translation>此节点没有可供测试的单一服务器 TCP 端口。</translation>
+    </message>
+    <message>
         <source>URL test</source>
         <translation>URL 测试</translation>
     </message>

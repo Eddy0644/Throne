@@ -106,6 +106,10 @@ void MainWindow::testPanelSeeded(Engine::TestKind kind, int totalProfiles, const
 {
     int column = -1;
     switch (kind) {
+        case Engine::TestKind::Tcp:
+            dataViewHtmlGenerator_.seedLatencyTest(DataViewHtmlGenerator::LatencyTestPanelState::Kind::Tcp, totalProfiles);
+            column = ProfilesTableModel::ColLatency;
+            break;
         case Engine::TestKind::Latency:
             dataViewHtmlGenerator_.seedLatencyTest(DataViewHtmlGenerator::LatencyTestPanelState::Kind::Url, totalProfiles);
             column = ProfilesTableModel::ColLatency;
@@ -412,6 +416,7 @@ void MainWindow::refresh_action_states() {
         }
     }
     const bool anySelected = selectedRows > 0;
+    ui->actionTcp_Ping_Selected->setEnabled(anySelected);
     ui->actionSpeedtest_Selected->setEnabled(anySelected);
     ui->actionUrl_Test_Selected->setEnabled(anySelected);
     ui->menu_resolve_selected->setEnabled(anySelected);

@@ -562,6 +562,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
             if (chosen == runTest) {
                 const auto profileIds = group->DisplayedProfiles();
                 switch (*testKind) {
+                    case Engine::TestKind::Tcp: tests()->runTcpTests(profileIds); break;
                     case Engine::TestKind::Latency: tests()->runUrlTests(profileIds); break;
                     case Engine::TestKind::Ip: tests()->runIpTests(profileIds); break;
                     case Engine::TestKind::Speed: tests()->runSpeedTests(profileIds); break;
@@ -884,6 +885,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
 
     setupRoutingMenu();
     connect(ui->actionClear_Test_Result, &QAction::triggered, this, [=, this]() { clear_test_results(get_now_selected_list()); });
+    connect(ui->actionTcp_Ping_Selected, &QAction::triggered, this, [this] {
+        tests()->runTcpTests(get_now_selected_list());
+    });
+    connect(ui->actionTcp_Ping_Group, &QAction::triggered, this, [this] {
+        if (const auto group = Configs::dataManager->groupsRepo->CurrentGroup()) tests()->runTcpTests(group->DisplayedProfiles());
+    });
     connect(ui->actionUrl_Test_Selected, &QAction::triggered, this, [=,this]() {
         tests()->runUrlTests(get_now_selected_list());
     });

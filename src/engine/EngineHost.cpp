@@ -475,6 +475,7 @@ namespace Engine {
 
     bool EngineHost::runTests(TestKind kind, const QList<int> &profileIds, const std::function<void()> &onFinished) {
         switch (kind) {
+            case Engine::TestKind::Tcp: return m_tests->runTcpTests(profileIds, onFinished, false);
             case Engine::TestKind::Latency: return m_tests->runUrlTests(profileIds, onFinished, false);
             case Engine::TestKind::Ip: return m_tests->runIpTests(profileIds, onFinished, false);
             case Engine::TestKind::Service: return m_tests->runServiceChecks(profileIds, onFinished, false);

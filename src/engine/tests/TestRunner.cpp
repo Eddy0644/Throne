@@ -3,6 +3,7 @@
 #include "include/api/RPC.h"
 #include "include/configs/common/DnsTunnel.h"
 #include "include/configs/common/Protocols.h"
+#include "include/configs/EndpointOverride.h"
 #include "include/configs/generate.h"
 #include "include/database/GroupsRepo.h"
 #include "include/database/ProfilesRepo.h"
@@ -440,6 +441,49 @@ namespace Engine {
         testRunnerApply(observer_, std::move(updates), Configs::ProfileColumn::Latency, target.onResult);
     }
 
+    void TestRunner::runTcpProbe(const std::shared_ptr<Configs::Profile>& profile) {
+        if (stopRequested_.load()) return;
+        const auto blocker = Configs::EndpointOverrideBlocker(profile);
+        const auto endpoint = Configs::ResolveEndpointSource(profile->endpoint);
+        const auto address = endpoint.address.isEmpty() ? profile->outbound->GetAddress() : endpoint.address;
+        const int port = endpoint.port > 0 ? endpoint.port : profile->outbound->GetPort().toInt();
+        QString error = blocker.isEmpty() ? endpoint.problem : blocker;
+        if (error.isEmpty() && (address.isEmpty() || port <= 0 || port > 65535))
+            error = MainWindowTr::tr("This profile has no single server TCP port to test.");
+        if (!error.isEmpty()) {
+            MW_show_log(MainWindowTr::tr("[%1] TCP Ping error: %2").arg(profile->outbound->DisplayTypeAndName(), error));
+            observer_->testProgressed();
+            observer_->testViewChanged(false);
+            return;
+        }
+
+        libcore::TCPingRequest req;
+        req.address = address.toStdString();
+        req.port = port;
+        const int timeout = Configs::dataManager->settingsRepo->url_test_timeout_ms;
+        req.timeout_ms = timeout > 0 ? timeout : kTestRunnerCoreDefaultTimeoutMs;
+        const int rpcTimeout = static_cast<int>(qMin<qint64>(qint64(req.timeout_ms.value()) + kTestRunnerRpcSlackMs,
+                                                           std::numeric_limits<int>::max()));
+        bool ok = false;
+        const auto result = API::defaultClient->TCPing(&ok, req, &error, rpcTimeout);
+        if (stopRequested_.load()) return;
+        observer_->testProgressed();
+        if (!ok) {
+            reportProbeFailure(MainWindowTr::tr("TCP Ping failed: %1"), error, profile->id);
+        } else {
+            error = QString::fromStdString(result.error.value());
+            if (!testRunnerIsTestAborted(error)) {
+                if (!error.isEmpty())
+                    MW_show_log(MainWindowTr::tr("[%1] TCP Ping error: %2").arg(profile->outbound->DisplayTypeAndName(), error));
+                const int latency = result.inconclusive.value() ? Configs::kLatencyInconclusive
+                                    : error.isEmpty() ? qMax(1, result.latency_ms.value()) : -1;
+                testRunnerApply(observer_, {{profile, [latency](Configs::Profile& p) { p.SetLatency(latency); }}},
+                                Configs::ProfileColumn::Latency);
+            }
+        }
+        observer_->testViewChanged(false);
+    }
+
     void TestRunner::runIpProbe(const Target& target) {
         if (stopRequested_.load()) {
             MW_show_log(MainWindowTr::tr("Profile test aborted"));
@@ -591,6 +635,10 @@ namespace Engine {
         return runLatencyGroup(LatencyKind::Url, profileIDs, onFinished, false, interactive, onResult);
     }
 
+    bool TestRunner::runTcpTests(const QList<int>& profileIDs, const std::function<void()>& onFinished, bool interactive) {
+        return runLatencyGroup(LatencyKind::Tcp, profileIDs, onFinished, false, interactive);
+    }
+
     void TestRunner::queueUrlTests(const QList<int>& profileIDs, const std::function<void()>& onFinished, bool interactive) {
         runOnNewThread([=, this] { runLatencyGroup(LatencyKind::Url, profileIDs, onFinished, true, interactive); });
     }
@@ -679,7 +727,8 @@ namespace Engine {
                                      const std::function<void()>& onFinished, bool waitForSession, bool interactive,
                                      const ResultHook& onResult) {
         const bool isUrl = kind == LatencyKind::Url;
-        const auto panelKind = isUrl ? TestKind::Latency : TestKind::Ip;
+        const bool isTcp = kind == LatencyKind::Tcp;
+        const auto panelKind = isTcp ? TestKind::Tcp : isUrl ? TestKind::Latency : TestKind::Ip;
         // Must fire on every exit path — a caller may be blocked on it.
         const auto finish = [onFinished] { if (onFinished) onFinished(); };
 
@@ -700,11 +749,22 @@ namespace Engine {
         stopRequested_.store(false);
         interactive_.store(interactive);
 
-        runOnNewThread([this, profileIDs, panelKind, isUrl, finish, onResult]() {
+        runOnNewThread([this, profileIDs, panelKind, isUrl, isTcp, finish, onResult]() {
             observer_->testPanelSeeded(panelKind, profileIDs.size(), profileIDs);
             observer_->testViewChanged(true);
 
-            auto runBatch = [this, isUrl, &onResult](const QList<std::shared_ptr<Configs::Profile>>& profileSlice, const QList<int>& ids) {
+            auto runBatch = [this, isUrl, isTcp, &onResult](const QList<std::shared_ptr<Configs::Profile>>& profileSlice, const QList<int>& ids) {
+                if (isTcp) {
+                    QSemaphore batchDone;
+                    for (const auto& profile : profileSlice) {
+                        pool_.start([this, profile, &batchDone] {
+                            const QSemaphoreReleaser releaser(batchDone);
+                            runTcpProbe(profile);
+                        });
+                    }
+                    batchDone.acquire(profileSlice.size());
+                    return;
+                }
                 // Per batch, not per probe: a batch's probes drain each other's results, and tags restart each batch.
                 sessionGen_.fetch_add(1);
                 auto buildObject = Configs::BuildTestConfig(profileSlice);
@@ -792,7 +852,8 @@ namespace Engine {
             if (inconclusive > 0) {
                 MW_show_log(MainWindowTr::tr("%n profile(s) could not be tested because the network was unavailable.", nullptr, inconclusive));
             }
-            MW_show_log(isUrl ? MainWindowTr::tr("URL test finished!") : MainWindowTr::tr("Exit IP test finished!"));
+            MW_show_log(isTcp ? MainWindowTr::tr("TCP Ping finished!")
+                             : isUrl ? MainWindowTr::tr("URL test finished!") : MainWindowTr::tr("Exit IP test finished!"));
         });
         return true;
     }

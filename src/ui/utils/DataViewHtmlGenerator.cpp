@@ -263,7 +263,8 @@ DataViewHtmlGenerator::Content DataViewHtmlGenerator::speedtestSection() {
 QString DataViewHtmlGenerator::latencyTestSectionHtml() {
     QString res;
     QString content = MainWindowTr::tr("Running URL test");
-    if (latencyTest_.kind == LatencyTestPanelState::Kind::Ip) content = MainWindowTr::tr("Running exit IP test");
+    if (latencyTest_.kind == LatencyTestPanelState::Kind::Tcp) content = MainWindowTr::tr("Running TCP Ping");
+    else if (latencyTest_.kind == LatencyTestPanelState::Kind::Ip) content = MainWindowTr::tr("Running exit IP test");
     else if (latencyTest_.kind == LatencyTestPanelState::Kind::Service) content = MainWindowTr::tr("Running service check");
     if (latencyTest_.totalProfiles > 1) {
         auto progress = getProgressBar(testProgress.load(), latencyTest_.totalProfiles);

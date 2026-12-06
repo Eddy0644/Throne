@@ -33,6 +33,20 @@ The Homebrew cask (macOS 14.4 or newer, Apple Silicon and Intel) does both for y
 brew install --cask throneproj/tap/throne
 ```
 
+## Connection tests
+
+Select one or more profiles and open **Tools** for **TCP Ping**, **URL test**, **Speed test**, or **Stop testing** (`Ctrl+.`).
+TCP Ping is also available in the profile and group **Test** menus. It measures a direct TCP connection to each profile's
+server and port (including its IP-list endpoint override) and writes the result to **Latency**. It does not authenticate
+the proxy or test UDP availability; use URL test to check the complete proxy connection.
+
+TCP Ping runs in `ThroneCore` and binds its sockets to the underlying network interface instead of following a TUN's
+routes. Hostnames use authenticated Cloudflare DNS-over-HTTPS over that same bound interface, without the system's
+DNS or proxy settings, avoiding TUN Fake-IP replies; DNS lookup time is not part of RTT.
+If that direct path cannot be established, the result is inconclusive rather than a successful connection to a local TUN.
+It does not change system routes or reject genuinely fast LAN connections. Application-filtering proxy drivers may still
+require excluding **ThroneCore**, not just the Throne GUI executable.
+
 ## Supported protocols
 
 - SOCKS

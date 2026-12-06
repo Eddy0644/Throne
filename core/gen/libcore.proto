@@ -8,6 +8,7 @@ service LibcoreService {
   rpc Stop(EmptyReq) returns (ErrorResp);
   rpc CheckConfig(LoadConfigReq) returns (ErrorResp);
   rpc Test(TestReq) returns (TestResp);
+  rpc TCPing(TCPingRequest) returns (TCPingResponse);
   rpc StopTest(EmptyReq) returns (EmptyResp);
   rpc QueryURLTest(EmptyReq) returns (QueryURLTestResponse);
   rpc QueryStats(EmptyReq) returns (QueryStatsResp);
@@ -62,6 +63,19 @@ message EmptyResp {}
 
 message ErrorResp {
   optional string error = 1 [default = ""];
+}
+
+message TCPingRequest {
+  optional string address = 1;
+  optional int32 port = 2;
+  optional int32 timeout_ms = 3 [default = 5000];
+}
+
+message TCPingResponse {
+  optional int32 latency_ms = 1 [default = -1];
+  optional string error = 2 [default = ""];
+  // The local physical path could not be established; not a verdict on the node.
+  optional bool inconclusive = 3 [default = false];
 }
 
 message LoadConfigReq {

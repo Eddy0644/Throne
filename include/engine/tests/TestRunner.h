@@ -61,6 +61,8 @@ namespace Engine {
         bool runUrlTests(const QList<int>& profileIDs, const std::function<void()>& onFinished = {}, bool interactive = true,
                          const ResultHook& onResult = {});
 
+        bool runTcpTests(const QList<int>& profileIDs, const std::function<void()>& onFinished = {}, bool interactive = true);
+
         // Waits out a running session instead of refusing it; returns at once and is safe from any thread.
         void queueUrlTests(const QList<int>& profileIDs, const std::function<void()>& onFinished, bool interactive = true);
 
@@ -92,7 +94,7 @@ namespace Engine {
         bool stopRequested() const { return stopRequested_.load(); }
 
     private:
-        enum class LatencyKind { Url, Ip };
+        enum class LatencyKind { Url, Ip, Tcp };
 
         struct Target {
             QString coreConfig;
@@ -113,6 +115,8 @@ namespace Engine {
                              const ResultHook& onResult = {});
 
         void runUrlProbe(const Target& target);
+
+        void runTcpProbe(const std::shared_ptr<Configs::Profile>& profile);
 
         void runIpProbe(const Target& target);
 

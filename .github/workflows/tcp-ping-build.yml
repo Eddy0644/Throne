@@ -1,0 +1,335 @@
+name: TCP Ping feature packages
+run-name: TCP Ping packages on ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Keep these toolchains and dependency revisions aligned with build.yml.
+env:
+  GO_VERSION: "1.27.4"
+  PROTOC_VERSION: "36.2"
+  QT_VERSION: "6.12.1"
+  QT_BUILD_REV: "1"
+  CRONET_GO_REF: "a95ae18edac8608c1b9ba8584344c04b2933e513"
+  THRONE_API_REF: ${{ vars.THRONE_API_REF || '6c9328d8a91945fc9c1c32d8432d2cda9487f1eb' }}
+  INPUT_VERSION: 0.0.0-tcp-ping.${{ github.run_number }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-core:
+    name: Core (${{ matrix.target }}-amd64)
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux, windows]
+    env:
+      DEST: ${{ github.workspace }}/deployment/${{ matrix.target }}-amd64
+    steps:
+      - name: Check out feature sources
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Go
+        uses: actions/setup-go@v7.0.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: core/go.sum
+      - name: Test TCP Ping helper on Linux
+        if: matrix.target == 'linux'
+        working-directory: core
+        run: go test -count=1 ./internal/tcpping
+      - name: Compile TCP Ping helper tests for Windows
+        if: matrix.target == 'windows'
+        working-directory: core
+        run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/tcpping.test.exe" ./internal/tcpping
+      - name: Install protoc and Go generators
+        run: |
+          set -euo pipefail
+          curl -fLso "$RUNNER_TEMP/protoc.zip" "https://github.com/protocolbuffers/protobuf/releases/download/v$PROTOC_VERSION/protoc-$PROTOC_VERSION-linux-x86_64.zip"
+          unzip -q "$RUNNER_TEMP/protoc.zip" -d "$RUNNER_TEMP/protoc"
+          echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+      - name: Prepare Chromium toolchain for the Linux core
+        if: matrix.target == 'linux'
+        run: |
+          set -euo pipefail
+          git init ~/cronet-go
+          git -C ~/cronet-go remote add origin https://github.com/throneproj/cronet-go.git
+          git -C ~/cronet-go fetch --depth=1 origin "$CRONET_GO_REF"
+          git -C ~/cronet-go checkout FETCH_HEAD
+          git -C ~/cronet-go submodule update --init --recursive --depth=1
+          cd ~/cronet-go
+          go run ./cmd/build-naive --target=linux/amd64 download-toolchain
+          go run ./cmd/build-naive --target=linux/amd64 env >> "$GITHUB_ENV"
+      - name: Build core, updater and platform dependencies
+        env:
+          GOOS: ${{ matrix.target }}
+          GOARCH: amd64
+        run: ./script/build_go.sh
+      - name: Test TCP Ping RPC results and cancellation
+        if: matrix.target == 'linux'
+        working-directory: core
+        run: >-
+          go test -count=1 -ldflags=-checklinkname=0
+          -tags 'with_clash_api,with_quic,with_wireguard,with_utls,with_dhcp,with_tailscale,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0'
+          ./internal/rpc -run '^TestTCPing'
+      - name: Archive core deployment
+        run: tar czf artifacts.tgz ./deployment
+      - name: Upload core for GUI packaging
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: tcp-ping-core-${{ github.sha }}-${{ matrix.target }}-amd64
+          path: artifacts.tgz
+          if-no-files-found: error
+          compression-level: 0
+
+  dashboard:
+    name: Embedded web dashboard
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out the upstream web dashboard
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: SagerNet/sing-box-dashboard
+          ref: gh-pages
+          path: dashboard
+          persist-credentials: false
+      - name: Require dashboard entry point before embedding
+        run: test -f dashboard/index.html
+      - name: Upload dashboard resources
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: tcp-ping-dashboard-${{ github.sha }}
+          path: dashboard
+          if-no-files-found: error
+
+  build-linux:
+    name: Linux amd64 GUI with bundled Qt
+    needs: [build-core, dashboard]
+    runs-on: ubuntu-24.04
+    # Same glibc 2.28 image and GCC toolset as the upstream bundled-Qt build.
+    container: quay.io/pypa/manylinux_2_28_x86_64:2026.11.01-2
+    env:
+      DEST_SUFFIX: linux-amd64
+    steps:
+      - name: Check out feature sources
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download dashboard to embed in the GUI
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: tcp-ping-dashboard-${{ github.sha }}
+          path: res/dashboard
+      - name: Download Linux core deployment
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: tcp-ping-core-${{ github.sha }}-linux-amd64
+          path: download-artifact
+      - name: Install upstream build dependencies
+        run: |
+          dnf install -y libX11-devel libxcb-devel mesa-libGL-devel libxkbcommon
+          pipx install ninja==1.13.2
+      - name: Set up compiler cache
+        uses: hendrikmuhs/ccache-action@v1.2.24
+        with:
+          key: tcp-ping-linux-amd64-${{ env.QT_VERSION }}-manylinux_2_28
+          install: binary
+          max-size: 500M
+      - name: Cache upstream Qt archive
+        id: cache-qt
+        uses: actions/cache@v6.1.0
+        with:
+          path: qt.tar.xz
+          key: LinuxQt-${{ env.QT_VERSION }}-x86_64-${{ env.QT_BUILD_REV }}
+      - name: Download upstream Qt
+        if: steps.cache-qt.outputs.cache-hit != 'true'
+        run: curl -fLso qt.tar.xz "https://github.com/throneproj/buildqt/releases/download/Qt_$QT_VERSION/Qt_${QT_VERSION}_linux_x86_64.tar.xz"
+      - name: Build GUI and deploy Qt libraries, plugins and core
+        run: |
+          set -euo pipefail
+          tar xJf qt.tar.xz
+          export CMAKE_PREFIX_PATH="$PWD/Qt/lib/cmake"
+          # github.workspace is the host path, not the container's workspace.
+          export DEST="$GITHUB_WORKSPACE/deployment/$DEST_SUFFIX"
+          mkdir build
+          curl -fLso build/srslist.h https://raw.githubusercontent.com/throneproj/routeprofiles/rule-set/srslist.h
+          test -f res/dashboard/index.html
+          cmake -S . -B build -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build
+          ./script/deploy_linux64.sh
+          tar czf artifacts.tgz ./deployment
+      - name: Upload complete Linux deployment for packaging
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: tcp-ping-deployment-${{ github.sha }}-linux-amd64
+          path: artifacts.tgz
+          if-no-files-found: error
+          compression-level: 0
+
+  build-windows:
+    name: Windows amd64 GUI with static Qt
+    needs: [build-core, dashboard]
+    # Match Qt's VS 2022 toolset; do not silently switch to windows-latest.
+    runs-on: windows-2022
+    env:
+      DEST: ${{ github.workspace }}/deployment/windows-amd64
+    steps:
+      - name: Check out feature sources
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download dashboard to embed in the GUI
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: tcp-ping-dashboard-${{ github.sha }}
+          path: res/dashboard
+      - name: Download Windows core deployment
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: tcp-ping-core-${{ github.sha }}-windows-amd64
+          path: download-artifact
+      - name: Set up the upstream MSVC x64 environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -prerelease -property installationPath
+          if (-not $vs) { throw 'Visual Studio not found' }
+          $bat = Join-Path $env:RUNNER_TEMP 'vcvars.cmd'
+          Set-Content -LiteralPath $bat -Encoding ascii -Value "@call `"$vs\VC\Auxiliary\Build\vcvarsall.bat`" x64 >nul && set"
+          $vars = & $bat
+          if (-not ($vars -ceq 'VSCMD_ARG_TGT_ARCH=x64')) { throw 'vcvarsall.bat did not set up the x64 tools' }
+          $changed = foreach ($line in $vars) {
+            $name, $value = $line -split '=', 2
+            if ($null -ne $value -and $value -cne [Environment]::GetEnvironmentVariable($name)) { "$name=$value" }
+          }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value $changed
+      - name: Set up compiler cache
+        uses: hendrikmuhs/ccache-action@v1.2.24
+        with:
+          key: tcp-ping-windows-amd64-${{ env.QT_VERSION }}
+          variant: sccache
+          max-size: 500M
+      - name: Cache upstream Qt and OpenSSL archives
+        id: cache-qt
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            qt.7z
+            openssl.7z
+          key: WinQt-${{ env.QT_VERSION }}-x64-${{ env.QT_BUILD_REV }}
+      - name: Download upstream static Qt and OpenSSL
+        if: steps.cache-qt.outputs.cache-hit != 'true'
+        run: |
+          curl -fLso qt.7z "https://github.com/throneproj/buildqt/releases/download/Qt_$QT_VERSION/Qt_${QT_VERSION}_x64.7z"
+          curl -fLso openssl.7z https://github.com/throneproj/env_windows_legacy/releases/download/latest/openssl_x64.7z
+      - name: Build GUI and deploy core and runtime DLL
+        run: |
+          set -euo pipefail
+          7z x -y qt.7z
+          7z x -y openssl.7z
+          export CMAKE_PREFIX_PATH="$PWD/Qt/lib/cmake"
+          export OPENSSL_ROOT_DIR="$PWD/openssl"
+          mkdir build
+          curl -fLso build/srslist.h https://raw.githubusercontent.com/throneproj/routeprofiles/rule-set/srslist.h
+          test -f res/dashboard/index.html
+          cmake -S . -B build -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          cmake --build build
+          # Qt, its plugins, OpenSSL and the MSVC runtime are linked statically.
+          # build_go.sh also supplies libcronet.dll, which must stay beside ThroneCore.exe.
+          ./script/deploy_windows.sh
+          tar czf artifacts.tgz ./deployment
+      - name: Upload complete Windows deployment for packaging
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: tcp-ping-deployment-${{ github.sha }}-windows-amd64
+          path: artifacts.tgz
+          if-no-files-found: error
+          compression-level: 0
+
+  package:
+    name: Downloadable package (${{ matrix.target }})
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux-amd64, windows-amd64]
+    env:
+      PACKAGE_TARGET: ${{ matrix.target }}
+    steps:
+      - name: Download complete deployment
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: tcp-ping-deployment-${{ github.sha }}-${{ matrix.target }}
+          path: download-artifact
+      - name: Check out upstream Linux CLI
+        if: matrix.target == 'linux-amd64'
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: throneproj/Throne-api
+          ref: ${{ env.THRONE_API_REF }}
+          path: throne-api
+          persist-credentials: false
+      - name: Install Go for the Linux CLI
+        if: matrix.target == 'linux-amd64'
+        uses: actions/setup-go@v7.0.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: throne-api/go.sum
+      - name: Build upstream Linux CLI
+        if: matrix.target == 'linux-amd64'
+        working-directory: throne-api
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/thronectl" ./cmd/thronectl
+      - name: Package the portable application
+        run: |
+          set -euo pipefail
+          tar xzf download-artifact/artifacts.tgz --exclude='*.pdb' --exclude=Throne.debug
+          if [ "$PACKAGE_TARGET" = linux-amd64 ]; then
+            install -m 0755 "$RUNNER_TEMP/thronectl" deployment/linux-amd64/thronectl
+          fi
+          mkdir -p package/Throne dist
+          cp -a "deployment/$PACKAGE_TARGET/." package/Throne/
+          if [ "$PACKAGE_TARGET" = linux-amd64 ]; then
+            for file in Throne ThroneCore updater thronectl; do test -x "package/Throne/$file"; done
+            test -s package/Throne/Throne.png
+            test -s package/Throne/usr/lib/libQt6Core.so.6
+            test -s package/Throne/usr/plugins/platforms/libqxcb.so
+            test -s package/Throne/usr/plugins/platforms/libqwayland.so
+            tar czf "dist/Throne-$INPUT_VERSION-$PACKAGE_TARGET.tar.gz" -C package Throne
+          else
+            for file in Throne.exe ThroneCore.exe updater.exe libcronet.dll; do test -s "package/Throne/$file"; done
+            (cd package && zip -q -r "../dist/Throne-$INPUT_VERSION-$PACKAGE_TARGET.zip" Throne)
+          fi
+          (cd dist && sha256sum Throne-* > SHA256SUMS)
+      - name: Upload runnable application package
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: Throne-tcp-ping-${{ matrix.target }}-${{ github.sha }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+      - name: Explain download and launch
+        run: |
+          {
+            echo "### $PACKAGE_TARGET portable package"
+            echo "Built from commit \`$GITHUB_SHA\` with Go $GO_VERSION and Qt $QT_VERSION."
+            echo
+            echo "Download artifact \`Throne-tcp-ping-$PACKAGE_TARGET-$GITHUB_SHA\` from this run's Artifacts section, or:"
+            echo '```sh'
+            echo "gh run download $GITHUB_RUN_ID --repo $GITHUB_REPOSITORY --name Throne-tcp-ping-$PACKAGE_TARGET-$GITHUB_SHA"
+            echo '```'
+            echo 'Verify SHA256SUMS, extract the application archive, and keep the entire Throne directory together.'
+            if [ "$PACKAGE_TARGET" = linux-amd64 ]; then
+              echo 'Launch ./Throne/Throne. Qt libraries and plugins are bundled; the Linux desktop must provide glibc >= 2.28, libstdc++ (GCC 8 or newer), OpenGL/EGL, fontconfig, FreeType, X11/xcb, xkbcommon, D-Bus, GLib and CA certificates, as with the upstream portable build.'
+            else
+              echo 'Launch Throne/Throne.exe on 64-bit Windows. Qt/plugins, OpenSSL and the MSVC runtime are static; the required libcronet.dll and updater.exe are included.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -286,6 +286,7 @@ namespace Engine::ProfileService {
                 ent->ClearTestResults();
             } else {
                 switch (*kind) {
+                    case TestKind::Tcp:
                     case TestKind::Latency: ent->SetLatency(0); break;
                     case TestKind::Ip:
                         ent->ip_out.clear();

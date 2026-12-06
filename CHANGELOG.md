@@ -1,3 +1,8 @@
+#### Unreleased
+
+* Add TCP Ping for selected profiles and groups, with direct-interface connections and Fake-IP-safe DNS
+* Collect Stop testing, TCP Ping, URL test and Speed test in the Tools menu
+
 #### 1.4.6
 
 * Allow custom Xray configs as routing rule outbounds

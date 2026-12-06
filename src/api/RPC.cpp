@@ -321,6 +321,20 @@ namespace API {
         }
     }
 
+    libcore::TCPingResponse Client::TCPing(bool *rpcOK, const libcore::TCPingRequest &request, QString *coreError, int timeoutMs) {
+        libcore::TCPingResponse reply;
+        std::vector<uint8_t> resp;
+        const auto status = channel->Call("TCPing", spb::pb::serialize<std::string>(request), resp, timeoutMs);
+        if (status == LocalSocketChannel::CallOK && tryDeserialize(resp, reply)) {
+            *rpcOK = true;
+            return reply;
+        }
+        if (coreError && !resp.empty())
+            *coreError = QString::fromUtf8(reinterpret_cast<const char *>(resp.data()), static_cast<int>(resp.size()));
+        NOT_OK
+        return {};
+    }
+
     void Client::StopTests(bool *rpcOK) {
         const libcore::EmptyReq request;
         std::vector<uint8_t> resp;

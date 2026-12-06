@@ -52,6 +52,8 @@ namespace API {
         // coreError (optional): on RPC failure, receives the core's error message. timeoutMs 0 = the channel default.
         libcore::TestResp Test(bool *rpcOK, const libcore::TestReq &request, QString *coreError = nullptr, int timeoutMs = 0);
 
+        libcore::TCPingResponse TCPing(bool *rpcOK, const libcore::TCPingRequest &request, QString *coreError = nullptr, int timeoutMs = 0);
+
         void StopTests(bool *rpcOK);
 
         libcore::QueryURLTestResponse QueryURLTest(bool *rpcOK);
