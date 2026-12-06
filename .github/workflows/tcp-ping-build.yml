@@ -1,8 +1,16 @@
-name: TCP Ping feature packages
-run-name: TCP Ping packages on ${{ github.ref_name }}
+name: Throne portable packages
+run-name: Throne 1.4.6-beta1 on ${{ github.ref_name }}
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Platforms to build
+        type: choice
+        default: windows
+        options:
+          - windows
+          - both
 
 permissions:
   contents: read
@@ -15,7 +23,7 @@ env:
   QT_BUILD_REV: "1"
   CRONET_GO_REF: "a95ae18edac8608c1b9ba8584344c04b2933e513"
   THRONE_API_REF: ${{ vars.THRONE_API_REF || '6c9328d8a91945fc9c1c32d8432d2cda9487f1eb' }}
-  INPUT_VERSION: 0.0.0-tcp-ping.${{ github.run_number }}
+  INPUT_VERSION: "1.4.6-beta1"
 
 defaults:
   run:
@@ -28,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [linux, windows]
+        target: ${{ fromJSON(inputs.platform == 'both' && '["linux","windows"]' || '["windows"]') }}
     env:
       DEST: ${{ github.workspace }}/deployment/${{ matrix.target }}-amd64
     steps:
@@ -113,6 +121,7 @@ jobs:
 
   build-linux:
     name: Linux amd64 GUI with bundled Qt
+    if: inputs.platform == 'both'
     needs: [build-core, dashboard]
     runs-on: ubuntu-24.04
     # Same glibc 2.28 image and GCC toolset as the upstream bundled-Qt build.
@@ -246,6 +255,13 @@ jobs:
           # build_go.sh also supplies libcronet.dll, which must stay beside ThroneCore.exe.
           ./script/deploy_windows.sh
           tar czf artifacts.tgz ./deployment
+      - name: Verify embedded application version
+        run: |
+          set -euo pipefail
+          actual=$(./deployment/windows-amd64/Throne.exe --headless --version)
+          actual=${actual%$'\r'}
+          printf '%s\n' "$actual"
+          test "$actual" = "Throne $INPUT_VERSION"
       - name: Upload complete Windows deployment for packaging
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -257,13 +273,15 @@ jobs:
   package:
     name: Downloadable package (${{ matrix.target }})
     needs: [build-linux, build-windows]
+    if: ${{ !cancelled() && needs.build-windows.result == 'success' && (inputs.platform == 'windows' || needs.build-linux.result == 'success') }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        target: [linux-amd64, windows-amd64]
+        target: ${{ fromJSON(inputs.platform == 'both' && '["linux-amd64","windows-amd64"]' || '["windows-amd64"]') }}
     env:
       PACKAGE_TARGET: ${{ matrix.target }}
+      PACKAGE_LABEL: ${{ matrix.target == 'windows-amd64' && 'win-amd64' || matrix.target }}
     steps:
       - name: Download complete deployment
         uses: actions/download-artifact@v8.0.2
@@ -303,16 +321,16 @@ jobs:
             test -s package/Throne/usr/lib/libQt6Core.so.6
             test -s package/Throne/usr/plugins/platforms/libqxcb.so
             test -s package/Throne/usr/plugins/platforms/libqwayland.so
-            tar czf "dist/Throne-$INPUT_VERSION-$PACKAGE_TARGET.tar.gz" -C package Throne
+            tar czf "dist/Throne-$INPUT_VERSION-$PACKAGE_LABEL.tar.gz" -C package Throne
           else
             for file in Throne.exe ThroneCore.exe updater.exe libcronet.dll; do test -s "package/Throne/$file"; done
-            (cd package && zip -q -r "../dist/Throne-$INPUT_VERSION-$PACKAGE_TARGET.zip" Throne)
+            (cd package && zip -q -r "../dist/Throne-$INPUT_VERSION-$PACKAGE_LABEL.zip" Throne)
           fi
           (cd dist && sha256sum Throne-* > SHA256SUMS)
       - name: Upload runnable application package
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: Throne-tcp-ping-${{ matrix.target }}-${{ github.sha }}
+          name: Throne-${{ env.INPUT_VERSION }}-${{ env.PACKAGE_LABEL }}
           path: dist/*
           if-no-files-found: error
           compression-level: 0
@@ -322,9 +340,9 @@ jobs:
             echo "### $PACKAGE_TARGET portable package"
             echo "Built from commit \`$GITHUB_SHA\` with Go $GO_VERSION and Qt $QT_VERSION."
             echo
-            echo "Download artifact \`Throne-tcp-ping-$PACKAGE_TARGET-$GITHUB_SHA\` from this run's Artifacts section, or:"
+            echo "Download artifact \`Throne-$INPUT_VERSION-$PACKAGE_LABEL\` from this run's Artifacts section, or:"
             echo '```sh'
-            echo "gh run download $GITHUB_RUN_ID --repo $GITHUB_REPOSITORY --name Throne-tcp-ping-$PACKAGE_TARGET-$GITHUB_SHA"
+            echo "gh run download $GITHUB_RUN_ID --repo $GITHUB_REPOSITORY --name Throne-$INPUT_VERSION-$PACKAGE_LABEL"
             echo '```'
             echo 'Verify SHA256SUMS, extract the application archive, and keep the entire Throne directory together.'
             if [ "$PACKAGE_TARGET" = linux-amd64 ]; then
