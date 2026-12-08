@@ -35,6 +35,7 @@ namespace Configs {
             constexpr auto dnsRemote = "dns-remote";
             constexpr auto dnsDirect = "dns-direct";
             constexpr auto dnsLocal = "dns-local";
+            constexpr auto dnsBootstrap = "dns-bootstrap";
             constexpr auto dnsFake = "dns-fake";
             constexpr auto dnsTailscale = "dns-tailscale";
             constexpr auto dnsHosts = "dns-hosts";
@@ -192,7 +193,7 @@ namespace Configs {
             bool isResolvedUsed = false;
             bool proxyUsesXray = false;
             std::shared_ptr<Profile> ent = std::make_shared<Profile>(nullptr, nullptr);
-            // The routing profile this build uses (BuildSingBoxConfig only).
+            // The effective routing profile this build uses.
             int routeId = -1;
             // That routing profile's DNS; routeOwnsDns also overrides the global DNS object.
             RouteDns dns;

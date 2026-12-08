@@ -69,6 +69,7 @@ message TCPingRequest {
   optional string address = 1;
   optional int32 port = 2;
   optional int32 timeout_ms = 3 [default = 5000];
+  optional string config = 4 [default = ""];
 }
 
 message TCPingResponse {

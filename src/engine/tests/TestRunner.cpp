@@ -14,11 +14,13 @@
 #include "include/engine/tests/TestObserver.h"
 #include "include/global/Configs.hpp"
 #include "include/global/ExitLookup.hpp"
+#include "include/global/RunningProfiles.hpp"
 #include "include/stats/traffic/TrafficStatsManager.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDeadlineTimer>
+#include <QHostAddress>
 #include <QSemaphore>
 #include <QSet>
 #include <QThread>
@@ -44,6 +46,20 @@ namespace Engine {
                 if (!skip.contains(id)) filtered << id;
             }
             return filtered;
+        }
+
+        QMap<int, QList<std::shared_ptr<Configs::Profile>>> testRunnerGroupByRoute(
+            const QList<std::shared_ptr<Configs::Profile>>& profiles) {
+            QMap<int, QList<std::shared_ptr<Configs::Profile>>> batches;
+            for (const auto& profile : profiles) batches[Configs::RouteIdFor(profile->gid)] << profile;
+            return batches;
+        }
+
+        QList<int> testRunnerProfileIDs(const QList<std::shared_ptr<Configs::Profile>>& profiles) {
+            QList<int> ids;
+            ids.reserve(profiles.size());
+            for (const auto& profile : profiles) ids << profile->id;
+            return ids;
         }
 
         bool testRunnerIsTestAborted(const QString& error) {
@@ -441,7 +457,7 @@ namespace Engine {
         testRunnerApply(observer_, std::move(updates), Configs::ProfileColumn::Latency, target.onResult);
     }
 
-    void TestRunner::runTcpProbe(const std::shared_ptr<Configs::Profile>& profile) {
+    void TestRunner::runTcpProbe(const std::shared_ptr<Configs::Profile>& profile, TcpDnsConfig& dns) {
         if (stopRequested_.load()) return;
         const auto blocker = Configs::EndpointOverrideBlocker(profile);
         const auto endpoint = Configs::ResolveEndpointSource(profile->endpoint);
@@ -460,6 +476,29 @@ namespace Engine {
         libcore::TCPingRequest req;
         req.address = address.toStdString();
         req.port = port;
+        QHostAddress literal;
+        const bool isLiteral = literal.setAddress(address) ||
+                               (address.startsWith('[') && address.endsWith(']') && literal.setAddress(address.mid(1, address.size() - 2)));
+        if (!isLiteral) {
+            QMutexLocker locker(&dns.mutex);
+            if (!dns.built) {
+                const auto build = Configs::BuildTestConfig({}, dns.routeId);
+                dns.error = build->error;
+                if (dns.error.isEmpty()) dns.config = QJsonObject2QString(build->coreConfig, false);
+                dns.built = true;
+            }
+            if (dns.error.isEmpty()) req.config = dns.config.toStdString();
+            else error = MainWindowTr::tr("Failed to build TCP Ping DNS configuration: %1").arg(dns.error);
+        }
+        if (!error.isEmpty()) {
+            MW_show_log(MainWindowTr::tr("[%1] TCP Ping error: %2").arg(profile->outbound->DisplayTypeAndName(), error));
+            testRunnerApply(observer_, {{profile, [](Configs::Profile& p) { p.SetLatency(Configs::kLatencyInconclusive); }}},
+                            Configs::ProfileColumn::Latency);
+            observer_->testProgressed();
+            observer_->testViewChanged(false);
+            return;
+        }
+        if (stopRequested_.load()) return;
         const int timeout = Configs::dataManager->settingsRepo->url_test_timeout_ms;
         req.timeout_ms = timeout > 0 ? timeout : kTestRunnerCoreDefaultTimeoutMs;
         const int rpcTimeout = static_cast<int>(qMin<qint64>(qint64(req.timeout_ms.value()) + kTestRunnerRpcSlackMs,
@@ -753,13 +792,15 @@ namespace Engine {
             observer_->testPanelSeeded(panelKind, profileIDs.size(), profileIDs);
             observer_->testViewChanged(true);
 
-            auto runBatch = [this, isUrl, isTcp, &onResult](const QList<std::shared_ptr<Configs::Profile>>& profileSlice, const QList<int>& ids) {
+            auto runBatch = [this, isUrl, isTcp, &onResult](const QList<std::shared_ptr<Configs::Profile>>& profileSlice, int routeId) {
                 if (isTcp) {
                     QSemaphore batchDone;
+                    TcpDnsConfig dns;
+                    dns.routeId = routeId;
                     for (const auto& profile : profileSlice) {
-                        pool_.start([this, profile, &batchDone] {
+                        pool_.start([this, profile, &dns, &batchDone] {
                             const QSemaphoreReleaser releaser(batchDone);
-                            runTcpProbe(profile);
+                            runTcpProbe(profile, dns);
                         });
                     }
                     batchDone.acquire(profileSlice.size());
@@ -767,7 +808,7 @@ namespace Engine {
                 }
                 // Per batch, not per probe: a batch's probes drain each other's results, and tags restart each batch.
                 sessionGen_.fetch_add(1);
-                auto buildObject = Configs::BuildTestConfig(profileSlice);
+                auto buildObject = Configs::BuildTestConfig(profileSlice, routeId);
                 if (!buildObject->error.isEmpty()) {
                     MW_show_log(MainWindowTr::tr("Failed to build test config for batch: ") + buildObject->error);
                     return;
@@ -807,7 +848,7 @@ namespace Engine {
                 batchDone.acquire(testCount);
 
                 MW_show_log(isUrl ? "URL test for batch done." : "Exit IP test for batch done.");
-                runOnUiThread([=, this] {
+                runOnUiThread([this, ids = testRunnerProfileIDs(profileSlice)] {
                     observer_->testedProfilesChanged(ids);
                 });
             };
@@ -818,7 +859,11 @@ namespace Engine {
                 const auto profileIDsSlice = profileIDs.mid(i, kTestRunnerBatchSize);
                 auto profiles = Configs::dataManager->profilesRepo->GetProfileBatch(profileIDsSlice);
                 for (const auto& profile : profiles) tested[profile->gid] << profile->id;
-                runBatch(profiles, profileIDsSlice);
+                const auto routeBatches = testRunnerGroupByRoute(profiles);
+                for (auto it = routeBatches.cbegin(); it != routeBatches.cend(); ++it) {
+                    if (stopRequested_.load()) break;
+                    runBatch(it.value(), it.key());
+                }
             }
             // Results are set on the main thread, and everything below reads them.
             testRunnerAwaitResults();
@@ -914,42 +959,46 @@ namespace Engine {
             }
             for (int i = 0; !testCurrent && runnable && i < profileIDs.length(); i += kTestRunnerServiceBatchSize) {
                 if (stopRequested_.load()) break;
-                const auto ids = profileIDs.mid(i, kTestRunnerServiceBatchSize);
-                sessionGen_.fetch_add(1);
-                const auto buildObject = Configs::BuildTestConfig(Configs::dataManager->profilesRepo->GetProfileBatch(ids));
-                if (!buildObject->error.isEmpty()) {
-                    MW_show_log(MainWindowTr::tr("Failed to build test config for batch: ") + buildObject->error);
-                    continue;
-                }
-                const int testCount = buildObject->fullConfigs.size() + (buildObject->outboundTags.empty() ? 0 : 1);
-                if (testCount == 0) continue;
+                const auto profiles = Configs::dataManager->profilesRepo->GetProfileBatch(profileIDs.mid(i, kTestRunnerServiceBatchSize));
+                const auto routeBatches = testRunnerGroupByRoute(profiles);
+                for (auto it = routeBatches.cbegin(); it != routeBatches.cend(); ++it) {
+                    if (stopRequested_.load()) break;
+                    sessionGen_.fetch_add(1);
+                    const auto buildObject = Configs::BuildTestConfig(it.value(), it.key());
+                    if (!buildObject->error.isEmpty()) {
+                        MW_show_log(MainWindowTr::tr("Failed to build test config for batch: ") + buildObject->error);
+                        continue;
+                    }
+                    const int testCount = buildObject->fullConfigs.size() + (buildObject->outboundTags.empty() ? 0 : 1);
+                    if (testCount == 0) continue;
 
-                QSemaphore batchDone;
-                const auto probe = [this, &definitions, &batchDone](const Target& target) {
-                    pool_.start([this, target, definitions, &batchDone] {
-                        const QSemaphoreReleaser releaser(batchDone);
-                        runServiceProbe(target, definitions);
-                    });
-                };
-                for (const auto& entID : buildObject->fullConfigs.keys()) {
-                    Target target;
-                    target.coreConfig = buildObject->fullConfigs[entID];
-                    target.useDefaultOutbound = true;
-                    target.entID = entID;
-                    probe(target);
+                    QSemaphore batchDone;
+                    const auto probe = [this, &definitions, &batchDone](const Target& target) {
+                        pool_.start([this, target, definitions, &batchDone] {
+                            const QSemaphoreReleaser releaser(batchDone);
+                            runServiceProbe(target, definitions);
+                        });
+                    };
+                    for (const auto& entID : buildObject->fullConfigs.keys()) {
+                        Target target;
+                        target.coreConfig = buildObject->fullConfigs[entID];
+                        target.useDefaultOutbound = true;
+                        target.entID = entID;
+                        probe(target);
+                    }
+                    if (!buildObject->outboundTags.empty()) {
+                        Target target;
+                        target.coreConfig = QJsonObject2QString(buildObject->coreConfig, false);
+                        target.xrayConfig = buildObject->isXrayNeeded ? QJsonObject2QString(buildObject->xrayConfig, false) : "";
+                        target.xrayFullConfigs = buildObject->xrayFullConfigs;
+                        target.outboundTags = buildObject->outboundTags;
+                        target.tag2entID = buildObject->tag2entID;
+                        target.xrayDnsStrategy = buildObject->xrayDnsStrategy;
+                        probe(target);
+                    }
+                    batchDone.acquire(testCount);
+                    runOnUiThread([this, ids = testRunnerProfileIDs(it.value())] { observer_->testedProfilesChanged(ids); });
                 }
-                if (!buildObject->outboundTags.empty()) {
-                    Target target;
-                    target.coreConfig = QJsonObject2QString(buildObject->coreConfig, false);
-                    target.xrayConfig = buildObject->isXrayNeeded ? QJsonObject2QString(buildObject->xrayConfig, false) : "";
-                    target.xrayFullConfigs = buildObject->xrayFullConfigs;
-                    target.outboundTags = buildObject->outboundTags;
-                    target.tag2entID = buildObject->tag2entID;
-                    target.xrayDnsStrategy = buildObject->xrayDnsStrategy;
-                    probe(target);
-                }
-                batchDone.acquire(testCount);
-                runOnUiThread([=, this] { observer_->testedProfilesChanged(ids); });
             }
 
             // Results are set on the main thread, and onFinished may read them.

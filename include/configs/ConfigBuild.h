@@ -117,7 +117,10 @@ namespace Configs
     // Hops behind the exit of a chain endpoint that are endpoints themselves, exit-first.
     QList<int> AuxEndpointInnerHops(int endpointProfileID);
 
-    std::shared_ptr<BuildTestConfigResult> BuildTestConfig(const QList<std::shared_ptr<Profile> > &profiles);
+    // Uses routeId, or the profiles' shared effective route (mixed routes must be split by the caller).
+    // An empty batch builds a DNS-only probe using routeId, or the global route.
+    std::shared_ptr<BuildTestConfigResult> BuildTestConfig(const QList<std::shared_ptr<Profile> > &profiles,
+                                                         std::optional<int> routeId = std::nullopt);
 
     struct ScanTestTarget {
         QString address;

@@ -110,13 +110,22 @@ namespace Engine {
             ResultHook onResult;
         };
 
+        // Built lazily once per routing-profile batch: literal-IP probes never depend on DNS configuration.
+        struct TcpDnsConfig {
+            int routeId = -1;
+            QMutex mutex;
+            bool built = false;
+            QString config;
+            QString error;
+        };
+
         bool runLatencyGroup(LatencyKind kind, const QList<int>& requestedIDs,
                              const std::function<void()>& onFinished, bool waitForSession = false, bool interactive = true,
                              const ResultHook& onResult = {});
 
         void runUrlProbe(const Target& target);
 
-        void runTcpProbe(const std::shared_ptr<Configs::Profile>& profile);
+        void runTcpProbe(const std::shared_ptr<Configs::Profile>& profile, TcpDnsConfig& dns);
 
         void runIpProbe(const Target& target);
 

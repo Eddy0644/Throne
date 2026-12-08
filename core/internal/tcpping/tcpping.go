@@ -16,10 +16,11 @@ import (
 )
 
 var fakeIPRange = netip.MustParsePrefix("198.18.0.0/15")
+var fakeIPv6Range = netip.MustParsePrefix("2001:db8::/32")
 
 func validateTarget(addr netip.Addr) error {
 	addr = addr.Unmap()
-	if fakeIPRange.Contains(addr) {
+	if fakeIPRange.Contains(addr) || fakeIPv6Range.Contains(addr) {
 		return unavailable("address", fmt.Errorf("%s is a Fake-IP address", addr))
 	}
 	// sing's binding primitive deliberately skips these addresses; they are not
@@ -30,9 +31,13 @@ func validateTarget(addr netip.Addr) error {
 	return nil
 }
 
+// Resolver uses the request's configured DNS engine, not the OS resolver or a
+// persistent running box. It is never called for a literal IP address.
+type Resolver func(context.Context, string) ([]netip.Addr, error)
+
 // Ping includes discovery and DNS in timeout, but excludes both from latency.
 // mark bypasses the running core's own Linux auto_redirect rules, when enabled.
-func Ping(ctx context.Context, address string, port int, timeout time.Duration, mark uint32) (time.Duration, error) {
+func Ping(ctx context.Context, address string, port int, timeout time.Duration, mark uint32, resolver Resolver) (time.Duration, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -42,15 +47,9 @@ func Ping(ctx context.Context, address string, port int, timeout time.Duration, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	// Accept the bracketed IPv6 spelling used by some imported server entries.
-	if strings.HasPrefix(address, "[") && strings.HasSuffix(address, "]") {
-		address = address[1 : len(address)-1]
-	}
-	ip, literalErr := netip.ParseAddr(address)
-	if literalErr == nil {
-		if err := validateTarget(ip); err != nil {
-			return 0, err
-		}
+	addresses, err := resolveTarget(ctx, address, resolver)
+	if err != nil {
+		return 0, err
 	}
 	egress, err := physicalEgress()
 	if ctx.Err() != nil {
@@ -58,23 +57,6 @@ func Ping(ctx context.Context, address string, port int, timeout time.Duration, 
 	}
 	if err != nil {
 		return 0, err
-	}
-	var addresses []netip.Addr
-	if literalErr == nil {
-		addresses = []netip.Addr{ip.Unmap()}
-	} else {
-		client, closeClient := egress.dnsClient(mark)
-		defer closeClient()
-		addresses, err = resolve(ctx, address, client)
-		if err != nil {
-			if errors.Is(ctx.Err(), context.Canceled) {
-				return 0, ctx.Err()
-			}
-			if IsInconclusive(err) {
-				return 0, err
-			}
-			return 0, unavailable("DNS", err)
-		}
 	}
 	return egress.connect(ctx, addresses, uint16(port), mark)
 }

@@ -1,5 +1,5 @@
 name: Throne portable packages
-run-name: Throne 1.4.6-beta1 on ${{ github.ref_name }}
+run-name: Throne 1.4.6-beta2 on ${{ github.ref_name }}
 
 on:
   workflow_dispatch:
@@ -23,7 +23,7 @@ env:
   QT_BUILD_REV: "1"
   CRONET_GO_REF: "a95ae18edac8608c1b9ba8584344c04b2933e513"
   THRONE_API_REF: ${{ vars.THRONE_API_REF || '6c9328d8a91945fc9c1c32d8432d2cda9487f1eb' }}
-  INPUT_VERSION: "1.4.6-beta1"
+  INPUT_VERSION: "1.4.6-beta2"
 
 defaults:
   run:
@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.platform == 'both' && '["linux","windows"]' || '["windows"]') }}
+        target: [linux, windows]
     env:
       DEST: ${{ github.workspace }}/deployment/${{ matrix.target }}-amd64
     steps:
@@ -82,6 +82,13 @@ jobs:
           GOOS: ${{ matrix.target }}
           GOARCH: amd64
         run: ./script/build_go.sh
+      - name: Test configured DNS transports
+        if: matrix.target == 'linux'
+        working-directory: core
+        run: >-
+          go test -count=1 -ldflags=-checklinkname=0
+          -tags 'with_clash_api,with_quic,with_wireguard,with_utls,with_dhcp,with_tailscale,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0'
+          ./internal/resolve
       - name: Test TCP Ping RPC results and cancellation
         if: matrix.target == 'linux'
         working-directory: core
@@ -206,6 +213,15 @@ jobs:
         with:
           name: tcp-ping-core-${{ github.sha }}-windows-amd64
           path: download-artifact
+      - name: Install Go for native Windows DNS tests
+        uses: actions/setup-go@v7.0.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: core/go.sum
+      - name: Test TCP Ping and DNS on Windows
+        env:
+          CGO_ENABLED: "0"
+        run: go -C core test -count=1 -ldflags=-checklinkname=0 ./internal/tcpping ./internal/resolve
       - name: Set up the upstream MSVC x64 environment
         shell: pwsh
         run: |

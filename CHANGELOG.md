@@ -1,3 +1,11 @@
+#### 1.4.6-beta2
+
+* Use configured routing DNS for hostname TCP Ping instead of a fixed Cloudflare resolver
+* Keep profile tests consistent with group routing DNS settings
+* Use physical-interface DNS for automatic local resolution on Windows
+* Fix direct DNS racing and resolver-hostname bootstrap
+* Show TCP Ping, URL test and Speed test directly in profile and group context menus
+
 #### 1.4.6-beta1
 
 * Add TCP Ping for selected profiles and groups, with direct-interface connections and Fake-IP-safe DNS

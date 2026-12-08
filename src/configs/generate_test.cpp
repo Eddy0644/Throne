@@ -98,6 +98,7 @@ namespace Configs {
             QString chainPrefix = tags::testChainPrefix;
             bool validate = true;
             bool groupHops = true;
+            std::optional<int> routeId;
         };
 
         class ScopedProfileOverrides {
@@ -132,8 +133,16 @@ namespace Configs {
 #ifdef Q_OS_LINUX
         ctx.isResolvedUsed = isSystemdResolvedDefaultResolver();
 #endif
-        // Tests mix groups, so they keep the global routing profile's DNS.
-        const ScopedBuildRoute routeScope(dataManager->settingsRepo->current_route_id);
+        ctx.routeId = options.routeId ? *options.routeId : profiles.isEmpty() ? dataManager->settingsRepo->current_route_id
+                                                                            : RouteIdFor(profiles.first()->gid);
+        if (!options.routeId) {
+            for (const auto &profile : profiles) {
+                if (RouteIdFor(profile->gid) == ctx.routeId) continue;
+                res->error = QObject::tr("Profiles with different routing profiles must be tested in separate batches.");
+                return res;
+            }
+        }
+        const ScopedBuildRoute routeScope(ctx.routeId);
         ctx.dns = RouteDns::Current(&ctx.routeOwnsDns);
 
         HopNeeds echNeeds;
@@ -152,7 +161,7 @@ namespace Configs {
         }
         buildLogSection(ctx);
         buildCertificateSection(ctx);
-        buildNTPSection(ctx);
+        if (!profiles.isEmpty()) buildNTPSection(ctx);
         int suffix = 1;
 
         int xrayPortIdx=0;
@@ -311,9 +320,9 @@ namespace Configs {
     }
     } // namespace
 
-    std::shared_ptr<BuildTestConfigResult> BuildTestConfig(const QList<std::shared_ptr<Profile> > &profiles)
+    std::shared_ptr<BuildTestConfigResult> BuildTestConfig(const QList<std::shared_ptr<Profile> > &profiles, std::optional<int> routeId)
     {
-        return buildTestConfigImpl(profiles, {});
+        return buildTestConfigImpl(profiles, {.routeId = routeId});
     }
 
     QString ValidateScanBase(const std::shared_ptr<Profile> &base)

@@ -2,10 +2,14 @@ package rpc
 
 import (
 	"context"
+	"errors"
+	"net/netip"
+	"strings"
 	"time"
 
 	"ThroneCore/gen"
 	"ThroneCore/internal/probe"
+	"ThroneCore/internal/resolve"
 	"ThroneCore/internal/tcpping"
 )
 
@@ -26,7 +30,10 @@ func (s *server) TCPing(ctx context.Context, in *gen.TCPingRequest) (*gen.TCPing
 	ctx, cancel := tcpPingContext(ctx, probe.TestContext())
 	defer cancel()
 	latency, err := tcpping.Ping(ctx, in.GetAddress(), int(in.GetPort()),
-		time.Duration(in.GetTimeoutMs())*time.Millisecond, autoRedirectMark.Load())
+		time.Duration(in.GetTimeoutMs())*time.Millisecond, autoRedirectMark.Load(),
+		func(dnsCtx context.Context, domain string) ([]netip.Addr, error) {
+			return resolveTCPingHost(dnsCtx, in.GetConfig(), domain)
+		})
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
@@ -38,4 +45,21 @@ func (s *server) TCPing(ctx context.Context, in *gen.TCPingRequest) (*gen.TCPing
 		out.LatencyMs = To(int32(latency.Milliseconds()))
 	}
 	return out, nil
+}
+
+func resolveTCPingHost(ctx context.Context, config, domain string) ([]netip.Addr, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(config) == "" {
+		return nil, errors.New("DNS config is required for a hostname")
+	}
+	// Never borrow the running instance: its DNS settings may predate the edited
+	// profile/group routing settings, and its cache may contain Fake-IP answers.
+	env, err := prepareTestEnv(false, false, "", nil, config, nil, false, "")
+	if err != nil {
+		return nil, err
+	}
+	defer env.Close()
+	return resolve.Direct(ctx, env.Box.Context(), domain)
 }

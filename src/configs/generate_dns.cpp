@@ -72,7 +72,7 @@ namespace Configs {
     namespace {
 
         // The guard answers empty instead of falling through, which would hand the query to another server.
-        // A role tag (dns-remote, dns-direct) -> its servers, lead first; the lead keeps the plain tag that resolvers pin.
+        // Rule-raced roles -> their servers, lead first. dns-direct is a transport aggregate so pinned lookups race too.
         struct DnsRace {
             QHash<QString, QStringList> members;
             int groups = 0;
@@ -226,6 +226,8 @@ namespace Configs {
                 return legacyDnsObj(address);
             }
             if (parsed.type == "local") {
+                // Native Windows local DNS may prefer an Ethernet-advertising third-party TUN's Fake-IP resolver.
+                if (ctx.os == Windows) return {{"type", "throne-local"}};
                 // The kill switch drops resolved's own upstream queries; a probe box outlives Tun toggles, and its `local` would follow resolved's `~.` into a running tun (#1975).
                 if (ctx.isResolvedUsed && (ctx.tunEnabled || ctx.policy.dnsAsIfTun || dataManager->settingsRepo->kill_switch)) {
                     return {{"type", "underlying"}};
@@ -298,7 +300,6 @@ namespace Configs {
                 return res.isEmpty() ? QStringList{text} : res;
             };
             const auto directAddresses = roleAddresses(ctx.dns.direct_dns);
-            race.members[tags::dnsDirect] = dnsRoleTags(tags::dnsDirect, directAddresses.size());
             if (ctx.policy.fullDns) {
                 const auto remoteAddresses = roleAddresses(ctx.dns.remote_dns);
                 const auto remoteTags = dnsRoleTags(tags::dnsRemote, remoteAddresses.size());
@@ -310,7 +311,8 @@ namespace Configs {
                         remoteDnsObj = buildDnsObj(ctx, upgradeUdpDnsToDoH(remoteDnsObj.value("server").toString()));
                     }
                     remoteDnsObj["tag"] = remoteTags[i];
-                    remoteDnsObj["domain_resolver"] = tags::dnsLocal;
+                    // The configured direct role bootstraps remote resolver hostnames without using the proxy it unlocks.
+                    remoteDnsObj["domain_resolver"] = directDomainResolver();
                     remoteDnsObj["detour"] = tags::proxy;
                     servers += remoteDnsObj;
                 }
@@ -349,12 +351,21 @@ namespace Configs {
                 }
             }
 
-            const auto directTags = race.members.value(tags::dnsDirect);
+            QStringList directTags;
             for (qsizetype i = 0; i < directAddresses.size(); ++i) {
+                const auto tag = directAddresses.size() == 1 ? QString(tags::dnsDirect) : hopTag(tags::dnsDirect, i + 1);
+                directTags << tag;
                 auto directDnsObj = buildDnsObj(ctx, directAddresses[i]);
-                directDnsObj["tag"] = directTags[i];
+                directDnsObj["tag"] = tag;
                 directDnsObj["domain_resolver"] = tags::dnsLocal;
                 servers.append(directDnsObj);
+            }
+            if (directTags.size() > 1) {
+                servers += QJsonObject{
+                    {"type", "throne-race"},
+                    {"tag", tags::dnsDirect},
+                    {"servers", QJsonArray::fromStringList(directTags)},
+                };
             }
 
             if (ctx.policy.fullDns && settings.dns_predefined_enable) {
@@ -501,6 +512,14 @@ namespace Configs {
             auto dnsLocalAddress = settings.core_box_underlying_dns.isEmpty() ? "local" : settings.core_box_underlying_dns;
             auto dnsLocalObj = buildDnsObj(ctx, dnsLocalAddress);
             dnsLocalObj["tag"] = tags::dnsLocal;
+            const auto dnsLocalServer = dnsLocalObj.value("server").toString();
+            if (!dnsLocalServer.isEmpty() && QHostAddress(dnsLocalServer).isNull()) {
+                // DNS transports require an explicit resolver for hostname servers; dns-direct would depend on dns-local again.
+                auto bootstrap = buildDnsObj(ctx, "local");
+                bootstrap["tag"] = tags::dnsBootstrap;
+                servers += bootstrap;
+                dnsLocalObj["domain_resolver"] = tags::dnsBootstrap;
+            }
             servers += dnsLocalObj;
 
             int echDnsIdx = 0;
@@ -530,6 +549,8 @@ namespace Configs {
                 {"rules", rules},
                 {"cache_capacity", settings.dns_cache_capacity},
             };
+            // Direct RPC lookups have no outbound dialer's strategy; DNS-only probes use the same family policy.
+            if (!ctx.policy.fullDns) dnsObj["strategy"] = getDirectDomainStrategy();
             if (settings.dns_disable_cache) dnsObj["disable_cache"] = true;
             if (settings.dns_disable_expire) dnsObj["disable_expire"] = true;
             if (settings.dns_reverse_mapping) dnsObj["reverse_mapping"] = true;

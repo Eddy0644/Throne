@@ -8399,6 +8399,10 @@ Close without saving?</source>
         <translation>[%1] TCP Ping 错误：%2</translation>
     </message>
     <message>
+        <source>Failed to build TCP Ping DNS configuration: %1</source>
+        <translation>构建 TCP Ping DNS 配置失败：%1</translation>
+    </message>
+    <message>
         <source>This profile has no single server TCP port to test.</source>
         <translation>此节点没有可供测试的单一服务器 TCP 端口。</translation>
     </message>
@@ -10047,6 +10051,10 @@ Error: %2</source>
 </context>
 <context>
     <name>QObject</name>
+    <message>
+        <source>Profiles with different routing profiles must be tested in separate batches.</source>
+        <translation>使用不同路由配置的节点必须分批测试。</translation>
+    </message>
     <message>
         <source>Auto Selector</source>
         <translation>自动选择器</translation>

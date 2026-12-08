@@ -14,7 +14,7 @@ import (
 )
 
 func TestValidateTarget(t *testing.T) {
-	for _, text := range []string{"198.18.0.0", "198.19.255.255", "::ffff:198.18.1.2", "127.0.0.1", "::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1"} {
+	for _, text := range []string{"198.18.0.0", "198.19.255.255", "::ffff:198.18.1.2", "2001:db8::1", "127.0.0.1", "::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1"} {
 		t.Run(text, func(t *testing.T) {
 			if err := validateTarget(netip.MustParseAddr(text)); !IsInconclusive(err) {
 				t.Fatalf("unsafe target must be inconclusive: %v", err)
@@ -31,7 +31,7 @@ func TestValidateTarget(t *testing.T) {
 func TestPingCanceledBeforeDiscovery(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := Ping(ctx, "example.com", 443, time.Second, 0)
+	_, err := Ping(ctx, "example.com", 443, time.Second, 0, nil)
 	if !errors.Is(err, context.Canceled) || IsInconclusive(err) {
 		t.Fatalf("cancellation is not a path failure: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestPingRejectsInvalidRequestWithoutNetwork(t *testing.T) {
 		{"example.com", 65536, time.Second}, {"example.com", 443, 0},
 		{"[::ffff:198.18.1.2]", 443, time.Second},
 	} {
-		_, err := Ping(context.Background(), request.address, request.port, request.timeout, 0)
+		_, err := Ping(context.Background(), request.address, request.port, request.timeout, 0, nil)
 		if !IsInconclusive(err) {
 			t.Errorf("%+v: %v", request, err)
 		}

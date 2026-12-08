@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"os"
 
+	"ThroneCore/internal/resolve"
 	"ThroneCore/internal/xray"
 
 	box "github.com/sagernet/sing-box"
@@ -30,6 +31,7 @@ import (
 // fork's root box.New reaches it for its implicit fallback transport too, as libbox does.
 func newBoxContext(platform PlatformInterface, platformInterface adapter.PlatformInterface) context.Context {
 	dnsRegistry := include.DNSTransportRegistry()
+	resolve.RegisterTransports(dnsRegistry)
 	if platform != nil {
 		if localTransport := platform.LocalDNSTransport(); localTransport != nil {
 			dns.RegisterTransport[option.LocalDNSServerOptions](dnsRegistry, C.DNSTypeLocal, func(ctx context.Context, logger log.ContextLogger, tag string, options option.LocalDNSServerOptions) (adapter.DNSTransport, error) {

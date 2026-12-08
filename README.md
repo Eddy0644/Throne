@@ -36,13 +36,16 @@ brew install --cask throneproj/tap/throne
 ## Connection tests
 
 Select one or more profiles and open **Tools** for **TCP Ping**, **URL test**, **Speed test**, or **Stop testing** (`Ctrl+.`).
-TCP Ping is also available in the profile and group **Test** menus. It measures a direct TCP connection to each profile's
+TCP Ping, URL test and Speed test are also directly available in the profile and group context menus.
+TCP Ping measures a direct TCP connection to each profile's
 server and port (including its IP-list endpoint override) and writes the result to **Latency**. It does not authenticate
 the proxy or test UDP availability; use URL test to check the complete proxy connection.
 
 TCP Ping runs in `ThroneCore` and binds its sockets to the underlying network interface instead of following a TUN's
-routes. Hostnames use authenticated Cloudflare DNS-over-HTTPS over that same bound interface, without the system's
-DNS or proxy settings, avoiding TUN Fake-IP replies; DNS lookup time is not part of RTT.
+routes. Hostnames use the effective routing profile's configured direct DNS, including a group's routing override,
+rather than a fixed public resolver. DNS lookup time is not part of RTT, and Fake-IP answers are not used as TCP targets.
+Node hostnames must resolve before the proxy can connect, so they use **Direct DNS**, not **Remote DNS** through that proxy.
+On Windows, automatic local DNS uses the physical default interface's DNS servers rather than a third-party TUN's resolver.
 If that direct path cannot be established, the result is inconclusive rather than a successful connection to a local TUN.
 It does not change system routes or reject genuinely fast LAN connections. Application-filtering proxy drivers may still
 require excluding **ThroneCore**, not just the Throne GUI executable.

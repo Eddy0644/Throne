@@ -6,7 +6,10 @@ import (
 	"os/user"
 	"strconv"
 
+	"ThroneCore/internal/resolve"
+
 	box "github.com/sagernet/sing-box"
+	"github.com/sagernet/sing-box/dns"
 	"github.com/sagernet/sing-box/experimental/deprecated"
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/log"
@@ -37,6 +40,12 @@ func newBoxContext() context.Context {
 		ctx = filemanager.WithDefault(ctx, "", "", ownerUID, ownerGID)
 	}
 	ctx = service.ContextWith(ctx, deprecated.NewStderrManager(log.StdLogger()))
-	ctx = box.Context(ctx, include.InboundRegistry(), include.OutboundRegistry(), include.EndpointRegistry(), include.DNSTransportRegistry(), include.ServiceRegistry(), include.CertificateProviderRegistry())
+	ctx = box.Context(ctx, include.InboundRegistry(), include.OutboundRegistry(), include.EndpointRegistry(), dnsTransportRegistry(), include.ServiceRegistry(), include.CertificateProviderRegistry())
 	return ctx
+}
+
+func dnsTransportRegistry() *dns.TransportRegistry {
+	registry := include.DNSTransportRegistry()
+	resolve.RegisterTransports(registry)
+	return registry
 }
