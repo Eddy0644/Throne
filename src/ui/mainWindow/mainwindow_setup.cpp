@@ -212,7 +212,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     refresh_window_title();
 
     ui->stats_widget->setAutoFillBackground(false);
-    for (auto *tabs : {ui->tabWidget, ui->stats_widget}) {
+    for (auto *tabs : std::array<QTabWidget *, 2>{ui->tabWidget, ui->stats_widget}) {
         auto *stack = tabs->findChild<QStackedWidget *>(QString(), Qt::FindDirectChildrenOnly);
         if (!stack) continue;
         auto *mask = new PaneMask(stack, themeManager()->paneCornerRadius());

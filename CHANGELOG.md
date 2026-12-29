@@ -1,3 +1,7 @@
+#### 1.4.6-beta3
+
+* Fix clipped descenders in group names, such as the lower part of “y” at 125% display scaling
+
 #### 1.4.6-beta2
 
 * Use configured routing DNS for hostname TCP Ping instead of a fixed Cloudflare resolver

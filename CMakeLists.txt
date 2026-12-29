@@ -237,6 +237,7 @@ set(PROJECT_SOURCES
         include/ui/mainWindow/MainWindowInternal.h
         include/ui/mainwindow.h
         include/ui/mainwindow.ui
+        include/ui/widget/GroupTabWidget.hpp
         include/ui/widget/StartStopButton.hpp
         src/ui/widget/StartStopButton.cpp
         include/ui/widget/TrayIcon.hpp

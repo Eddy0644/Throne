@@ -1,5 +1,5 @@
 name: Throne portable packages
-run-name: Throne 1.4.6-beta2 on ${{ github.ref_name }}
+run-name: Throne 1.4.6-beta3 on ${{ github.ref_name }}
 
 on:
   workflow_dispatch:
@@ -23,7 +23,7 @@ env:
   QT_BUILD_REV: "1"
   CRONET_GO_REF: "a95ae18edac8608c1b9ba8584344c04b2933e513"
   THRONE_API_REF: ${{ vars.THRONE_API_REF || '6c9328d8a91945fc9c1c32d8432d2cda9487f1eb' }}
-  INPUT_VERSION: "1.4.6-beta2"
+  INPUT_VERSION: "1.4.6-beta3"
 
 defaults:
   run:
